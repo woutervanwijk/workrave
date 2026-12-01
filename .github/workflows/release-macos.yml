@@ -1,0 +1,162 @@
+# Builds the macOS app from a version tag, signs + notarizes it with Apple,
+# packages a dmg, and publishes a GitHub Release with the dmg attached.
+#
+# FORK-ONLY ON PURPOSE: every job is guarded with
+#   if: github.repository == 'woutervanwijk/workrave'
+# so this never runs on upstream (rcaelers/workrave), even if this file is
+# merged there.
+#
+# Required secrets on the fork (same names as the PageSleuth repo):
+#   APPLE_CERTIFICATE_P12        base64-encoded Developer ID Application .p12
+#   APPLE_CERTIFICATE_PASSWORD   password for that .p12
+#   APPLE_ID                     Apple ID used for notarization
+#   APPLE_PASSWORD               app-specific password for that Apple ID
+#   APPLE_TEAM_ID                Apple Developer Team ID
+#
+# Trigger: push a tag matching v* (e.g. v1.12.0), or run manually via
+# workflow_dispatch.
+
+name: Release macOS (notarized)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    if: github.repository == 'woutervanwijk/workrave'
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    env:
+      NOTARY_PROFILE: workrave-ci
+      BUILD_DIR: build
+      DIST_DIR: dist
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=dev-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=${{ steps.version.outputs.version }}"
+
+      - name: Setup build env
+        run: |
+          brew install gettext qt python3 boost googletest ninja spdlog pkg-config || true
+          brew link gettext --force
+          brew outdated cmake || brew upgrade cmake
+          pip3 install --break-system-packages --user Jinja2 # required for dbus support
+
+      - name: Import Apple signing certificate
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          CERTIFICATE_PATH="$RUNNER_TEMP/apple-signing-certificate.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+
+          echo "$APPLE_CERTIFICATE_P12" | base64 -D > "$CERTIFICATE_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A \
+            -t cert \
+            -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+      - name: Store notarytool credentials
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcrun notarytool store-credentials "$NOTARY_PROFILE" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_PASSWORD"
+
+      - name: Configure
+        run: |
+          SIGNING_IDENTITY="$(security find-identity -v -p codesigning | awk -F '"' '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$SIGNING_IDENTITY" ]; then
+            echo "No Developer ID Application signing identity found in the keychain."
+            security find-identity -v -p codesigning
+            exit 1
+          fi
+          echo "Signing identity: $SIGNING_IDENTITY"
+
+          cmake -S . -B "$BUILD_DIR" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/$DIST_DIR" \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" \
+            -DWORKRAVE_VERSION="${{ steps.version.outputs.version }}" \
+            -DWITH_TESTS=OFF \
+            -DWITH_INDICATOR=OFF \
+            -DWITH_GSTREAMER=OFF \
+            -DWITH_PULSE=OFF \
+            -DWITH_GNOME_CLASSIC_PANEL=OFF \
+            -DWORKRAVE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+            -DWORKRAVE_NOTARIZE_PROFILE="$NOTARY_PROFILE"
+
+      # The "dmg" target depends on "notarize" when WORKRAVE_SIGN_IDENTITY is
+      # set: it deploys the app with macdeployqt, deep-signs it with the
+      # Developer ID, submits it to Apple's notary service, staples the
+      # ticket, then builds the dmg and signs/notarizes/staples that too.
+      - name: Build signed, notarized dmg
+        run: |
+          cmake --build "$BUILD_DIR" --target dmg --parallel "$(sysctl -n hw.ncpu)"
+          ls -la "$DIST_DIR"/*.dmg
+
+      - name: Rename dmg to a clean release name
+        run: |
+          src=$(ls "$DIST_DIR"/*.dmg)
+          mv "$src" "$DIST_DIR/Workrave-${{ steps.version.outputs.version }}-arm64.dmg"
+          ls -la "$DIST_DIR"
+
+      - name: Upload macOS dmg artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Workrave-macOS
+          path: dist/Workrave-*-arm64.dmg
+
+      - name: Clean up signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+
+  create-release:
+    if: github.repository == 'woutervanwijk/workrave' && startsWith(github.ref, 'refs/tags/')
+    needs: [build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Workrave-macOS
+          path: release
+
+      - name: Create Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            release/Workrave-*-arm64.dmg
