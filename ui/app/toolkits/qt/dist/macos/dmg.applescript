@@ -15,7 +15,6 @@ on run -- for testing in script editor
 				set text size to 16
 				set arrangement to not arranged
 			end tell
-			set background picture of opts to file ".background:background.png"
 			set position of item "Workrave" to {147, 202}
 			set position of item "Applications" to {454, 202}
                         -- set position of item "Workrave.webloc" to {260, 150}
@@ -28,9 +27,6 @@ on run -- for testing in script editor
 			-- regardless of that preference, and also stops them from
 			-- colliding with the explicitly-positioned icons above when
 			-- Finder's default grid placement would otherwise put them there.
-			try
-				set position of item ".background" to {2000, 40}
-			end try
 			try
 				set position of item ".fseventsd" to {2000, 140}
 			end try

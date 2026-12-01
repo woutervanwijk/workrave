@@ -12,7 +12,6 @@
 #   WORKRAVE_APP                 path to the .app bundle to package
 #   WORKRAVE_DMG_STAGING          scratch directory to assemble the volume contents in
 #   WORKRAVE_DMG_OUTPUT           output .dmg path
-#   WORKRAVE_DMG_BACKGROUND       background image for the Finder window
 #   WORKRAVE_DMG_ICON             .icns file used as the mounted volume's icon
 #   WORKRAVE_DMG_APPLESCRIPT      AppleScript that lays out the Finder window/icons
 #   WORKRAVE_VOLUME_NAME          volume name shown when the dmg is mounted (must
@@ -23,12 +22,12 @@
 #   WORKRAVE_SIGN_IDENTITY        "Developer ID Application: ..." codesign identity
 #   WORKRAVE_NOTARIZE_PROFILE     notarytool keychain profile (see notarize.cmake)
 #
-# The Finder layout (icon positions, background) is applied by running
+# The Finder layout (icon positions, window bounds) is applied by running
 # WORKRAVE_DMG_APPLESCRIPT against the freshly mounted volume rather than
-# copying in a pre-made .DS_Store: a static .DS_Store's background reference is
-# an alias tied to the specific volume/inode it was captured against, and does
-# not reliably resolve once dropped into a differently-created disk image —
-# the background silently fails to show even though the image file is present.
+# copying in a pre-made .DS_Store: a static .DS_Store is tied to the specific
+# volume/inode it was captured against and does not reliably resolve once
+# dropped into a differently-created disk image. No custom window background
+# image is set — the Finder window keeps its default background.
 
 if(NOT EXISTS "${WORKRAVE_APP}")
     message(FATAL_ERROR "App bundle not found at ${WORKRAVE_APP}. Build and install it first.")
@@ -53,7 +52,7 @@ endif()
 
 message("-- Assembling disk image contents...")
 file(REMOVE_RECURSE "${WORKRAVE_DMG_STAGING}")
-file(MAKE_DIRECTORY "${WORKRAVE_DMG_STAGING}/.background")
+file(MAKE_DIRECTORY "${WORKRAVE_DMG_STAGING}")
 
 # ditto (not cp -R) to preserve the extended attributes the notarization
 # staple and code signatures are stored in.
@@ -66,13 +65,6 @@ endif()
 
 execute_process(COMMAND ln -sf /Applications "${WORKRAVE_DMG_STAGING}/Applications")
 
-# .tiff (not .png) so it can carry both a 1x and a 2x/Retina representation
-# (see dmg_background.tiff, built via `tiffutil -cathidpicheck`) — Finder then
-# picks the right one for the display instead of always drawing native pixel
-# size, which is what made the previous single-resolution PNG look "too small".
-if(EXISTS "${WORKRAVE_DMG_BACKGROUND}")
-    configure_file("${WORKRAVE_DMG_BACKGROUND}" "${WORKRAVE_DMG_STAGING}/.background/background.png" COPYONLY)
-endif()
 if(EXISTS "${WORKRAVE_DMG_ICON}")
     configure_file("${WORKRAVE_DMG_ICON}" "${WORKRAVE_DMG_STAGING}/.VolumeIcon.icns" COPYONLY)
 endif()
@@ -126,7 +118,6 @@ endif()
 
 message("-- Mounted at ${_mount_point} (device ${_device})")
 execute_process(COMMAND ls -la "${_mount_point}")
-execute_process(COMMAND ls -la "${_mount_point}/.background")
 
 if(EXISTS "${_mount_point}/.VolumeIcon.icns")
     message("-- Setting volume icon...")
@@ -142,14 +133,14 @@ else()
     message(WARNING "${_mount_point}/.VolumeIcon.icns does not exist; skipping volume icon.")
 endif()
 
-# The leading dot on .background/.fseventsd/.VolumeIcon.icns only hides them
+# The leading dot on .fseventsd/.VolumeIcon.icns only hides them
 # when Finder's "show hidden files" preference is off — plenty of dev machines
 # have that toggled on, which then shows these implementation-detail items
 # cluttering the window. The Finder-level invisible bit (-a V) hides them
 # unconditionally, regardless of that preference. .fseventsd is created
 # automatically by the filesystem itself as soon as the volume is mounted
 # read-write, so it's only guaranteed to exist from here on.
-foreach(_hidden_item ".background" ".fseventsd" ".VolumeIcon.icns")
+foreach(_hidden_item ".fseventsd" ".VolumeIcon.icns")
     if(EXISTS "${_mount_point}/${_hidden_item}")
         execute_process(COMMAND SetFile -a V "${_mount_point}/${_hidden_item}" RESULT_VARIABLE _r)
         if(NOT _r EQUAL 0)
@@ -172,7 +163,7 @@ if(EXISTS "${WORKRAVE_DMG_APPLESCRIPT}")
     message("-- osascript output: ${_as_output}")
     if(NOT _as_result EQUAL 0)
         message(WARNING "Applying the Finder layout failed (exit ${_as_result}): ${_as_error}\n"
-            "The disk image will still work, just without the custom icon layout/background. "
+            "The disk image will still work, just without the custom icon layout. "
             "This usually means Terminal/the IDE needs to be granted Automation access to "
             "control Finder (System Settings > Privacy & Security > Automation).")
     endif()
