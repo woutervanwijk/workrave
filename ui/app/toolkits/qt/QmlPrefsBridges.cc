@@ -1792,6 +1792,18 @@ AppletPrefBridge::AppletPrefBridge(std::shared_ptr<IApplicationContext> app, QOb
 {
 }
 
+bool
+AppletPrefBridge::hasApplet() const
+{
+#if defined(PLATFORM_OS_MACOS)
+  // macOS has no panel applet; the status bar icon and main window are all
+  // we offer, so the "Applet" prefs section is hidden there.
+  return false;
+#else
+  return true;
+#endif
+}
+
 int
 AppletPrefBridge::flagsToVisibility(int flags)
 {

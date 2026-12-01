@@ -14,8 +14,19 @@ Item {
     signal closeRequested()
 
     readonly property bool hasGrpc: typeof remoteControlPrefBridge !== "undefined" && remoteControlPrefBridge.hasGrpc
+    // False on platforms without a panel applet (macOS): the "Applet" nav
+    // entry and its page are omitted entirely there.
+    readonly property bool hasApplet: typeof appletPrefBridge !== "undefined" && appletPrefBridge.hasApplet
 
     readonly property var staticNavModel: {
+        var uiChildren = [
+            { id: "general",     title: qsTr("General")         },
+            { id: "sounds",      title: qsTr("Sounds")          },
+            { id: "status",      title: qsTr("Status window")   },
+        ]
+        if (root.hasApplet) {
+            uiChildren.push({ id: "applet", title: qsTr("Applet") })
+        }
         var sections = [
           { id: "timers", title: qsTr("Timers"), children: [
             { id: "microbreak",  title: qsTr("Micro-break")    },
@@ -23,12 +34,7 @@ Item {
             { id: "daily",       title: qsTr("Daily limit")   },
             { id: "monitoring",  title: qsTr("Monitoring")    },
         ]},
-        { id: "ui", title: qsTr("User interface"), children: [
-            { id: "general",     title: qsTr("General")         },
-            { id: "sounds",      title: qsTr("Sounds")          },
-            { id: "status",      title: qsTr("Status window")   },
-            { id: "applet",      title: qsTr("Applet")   },
-          ]},
+        { id: "ui", title: qsTr("User interface"), children: uiChildren },
         ]
         if (root.hasGrpc) {
             sections.push({ id: "remote-control", title: qsTr("Remote control"), children: [
@@ -93,7 +99,7 @@ Item {
                 lede:  qsTr("The little always-visible window with your three timers."),
                 url:   "StatusWindowPrefPage.qml"
             }
-            if (pg === "applet") return {
+            if (pg === "applet" && root.hasApplet) return {
                 title: qsTr("Applet"),
                 lede:  qsTr("The system-tray or panel applet showing your three timers."),
                 url:   "AppletPrefPage.qml"

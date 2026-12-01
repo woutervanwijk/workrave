@@ -571,6 +571,9 @@ class AppletPrefBridge : public QObject
 {
   Q_OBJECT
 
+  // False on platforms without a panel applet (macOS); the prefs UI hides
+  // the whole "Applet" section in that case.
+  Q_PROPERTY(bool    hasApplet       READ hasApplet       CONSTANT)
   Q_PROPERTY(bool    enabled         READ enabled         NOTIFY changed)
   Q_PROPERTY(int     displayStyle    READ displayStyle    NOTIFY changed)
   Q_PROPERTY(int     placement       READ placement       NOTIFY changed)
@@ -583,6 +586,7 @@ class AppletPrefBridge : public QObject
 public:
   explicit AppletPrefBridge(std::shared_ptr<IApplicationContext> app, QObject *parent = nullptr);
 
+  bool    hasApplet() const;
   bool    enabled() const;
   int     displayStyle() const;
   int     placement() const;
